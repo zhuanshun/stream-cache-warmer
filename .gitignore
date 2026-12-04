@@ -1,0 +1,12 @@
+config.json
+urls.txt
+selected.txt
+.env
+.env.*
+!.env.example
+downloads/
+.preview/
+node_modules/
+*.log
+docs/progress.md
+docs/superpowers/

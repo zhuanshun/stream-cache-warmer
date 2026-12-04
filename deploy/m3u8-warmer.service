@@ -1,0 +1,25 @@
+[Unit]
+Description=M3U8 CDN batch cache warmer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=m3u8-warmer
+Group=m3u8-warmer
+WorkingDirectory=/opt/m3u8-warmer
+ExecStart=/usr/bin/env node /opt/m3u8-warmer/src/cli.mjs --config /opt/m3u8-warmer/config.json
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+StateDirectory=m3u8-warmer
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/m3u8-warmer
+
+[Install]
+WantedBy=multi-user.target

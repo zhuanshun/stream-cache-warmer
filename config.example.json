@@ -1,0 +1,28 @@
+{
+  "urlFile": "./urls.txt",
+  "urls": [],
+  "downloadDir": "./downloads",
+  "deleteAfterDownload": true,
+  "intervalSeconds": 30,
+  "concurrency": 4,
+  "maxBytesPerSecond": 5242880,
+  "requestTimeoutSeconds": 30,
+  "maxDownloadSeconds": 3600,
+  "retries": 3,
+  "retryBaseSeconds": 2,
+  "maxFileBytes": 1073741824,
+  "maxPlaylistBytes": 2097152,
+  "maxResourcesPerRound": 100000,
+  "maxPlaylistDepth": 8,
+  "headers": {},
+  "credentialHosts": [],
+  "allowedHosts": [],
+  "disk": {
+    "highWaterPercent": 85,
+    "lowWaterPercent": 75,
+    "minFreeBytes": 5368709120,
+    "maxCacheBytes": 21474836480,
+    "checkIntervalSeconds": 30,
+    "retrySeconds": 30
+  }
+}

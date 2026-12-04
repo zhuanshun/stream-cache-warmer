@@ -1,0 +1,54 @@
+name: Tests and Docker
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  node:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: node --test test/*.test.mjs
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash -n install.sh
+      - run: docker build -t stream-cache-warmer:ci .
+      - name: Test inside the non-root image
+        run: docker run --rm -v "$PWD/test:/app/test:ro" stream-cache-warmer:ci node --test 'test/*.test.mjs'
+      - name: Install and verify the web console
+        run: |
+          bash install.sh
+          curl --fail --silent http://127.0.0.1:8787/healthz
+          docker compose exec -T warmer node --input-type=module -e '
+            const base = "http://127.0.0.1:8787";
+            const anonymous = await fetch(base + "/api/state");
+            if (anonymous.status !== 401) throw new Error("Authentication is required");
+            const login = await fetch(base + "/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: process.env.WARMER_UI_PASSWORD }) });
+            if (!login.ok) throw new Error("Login failed");
+            const cookie = login.headers.get("set-cookie").split(";")[0];
+            const response = await fetch(base + "/api/state", { headers: { Cookie: cookie } });
+            const state = await response.json();
+            if (!response.ok || state.totalTasks !== 0) throw new Error("Empty workspace failed");
+            for (const asset of ["/", "/app.js", "/query-state.js", "/workspace.css"]) {
+              if (!(await fetch(base + asset)).ok) throw new Error("Missing asset: " + asset);
+            }
+            console.log("Docker web console: healthy, login and assets verified");
+          '
+      - name: Container logs
+        if: always()
+        run: docker compose logs --tail=100
+      - name: Stop the smoke-test service
+        if: always()
+        run: docker compose down

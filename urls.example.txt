@@ -1,0 +1,4 @@
+# 每行一个完整 M3U8 URL，支持 UTF-8、空行和以 # 开头的注释。
+# 将下面示例替换成真实 CDN 地址，并去掉行首的 #。
+# https://cdn.example.com/video-001/master.m3u8
+# https://cdn.example.com/video-002/index.m3u8?token=your-token

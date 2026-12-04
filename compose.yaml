@@ -1,0 +1,24 @@
+services:
+  warmer:
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      WARMER_UI_PASSWORD: "${WARMER_UI_PASSWORD:?请先运行 install.sh 自动生成管理密码}"
+      WARMER_UI_HOST: "0.0.0.0"
+      WARMER_UI_PORT: "8787"
+    ports:
+      - "${WARMER_UI_BIND:-0.0.0.0}:${WARMER_UI_PORT:-8787}:8787"
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - ./urls.txt:/app/urls.txt:ro
+      - warmer-data:/app/downloads
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  warmer-data:

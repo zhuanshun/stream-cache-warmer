@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Stream Cache Warmer · 流媒体 CDN 预热工具</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <section id="login-view" class="login-view">
+    <div class="login-intro">
+      <div class="brand-mark large"><i></i><i></i><i></i></div>
+      <span class="eyebrow">STREAM CACHE WARMER</span>
+      <h1>让内容，提前就绪。</h1>
+      <p>批量预热 M3U8 与视频分片，<br>让下载、去重和清理井然有序。</p>
+      <div class="intro-tags"><span>批量任务</span><span>可控带宽</span><span>自动清理</span></div>
+      <span class="intro-foot">你的流媒体缓存管理工作台</span>
+    </div>
+    <form id="login-form" class="login-card">
+      <span class="eyebrow">欢迎回来</span><h2>登录管理工作台</h2>
+      <p class="muted">使用安装时生成的管理密码登录。</p>
+      <label>管理密码<input id="password" type="password" autocomplete="current-password" required placeholder="请输入管理密码"></label>
+      <p id="login-error" class="error-text" role="alert"></p>
+      <button type="submit" class="button primary full">进入工作台 <span>→</span></button>
+      <p class="login-hint">密码保存在服务器安装目录的 .env 文件中。</p>
+    </form>
+  </section>
+
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark"><i></i><i></i><i></i></span><span>Stream Cache<small>WARMER</small></span></a>
+      <span class="nav-label">工作空间</span>
+      <button class="nav-item active" id="nav-tasks"><span class="nav-icon">▦</span>预热任务<span class="nav-dot"></span></button>
+      <button class="nav-item" id="nav-settings"><span class="nav-icon">⚙</span>下载与清理设置</button>
+      <button class="nav-item" id="nav-logs"><span class="nav-icon">≡</span>运行日志</button>
+      <div class="groups-heading"><span class="nav-label">任务分组</span><button id="new-group" title="新建分组" aria-label="新建分组">＋</button></div>
+      <input id="group-search" class="group-search" type="search" placeholder="搜索分组" aria-label="搜索分组">
+      <div id="group-navigation" class="group-navigation"></div>
+      <div class="sidebar-bottom">
+        <div class="safety-box"><span class="status-dot"></span><strong>下载完成，自动收尾</strong><p id="cleanup-description">成功文件自动清理<br>下载记录持续保留</p></div>
+        <a class="docs-link" href="https://github.com/zhuanshun/stream-cache-warmer#readme" target="_blank" rel="noopener noreferrer">使用文档 <span>↗</span></a>
+        <div class="sidebar-version">Stream Cache Warmer <span>v1.1</span></div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar"><div><span class="mobile-brand">Stream Cache</span><span class="breadcrumb">工作空间 <b>/</b> 预热任务</span></div><div class="topbar-right"><span class="connection"><i></i>服务已连接</span><div class="mobile-tools"><button id="mobile-settings" class="icon-button" aria-label="下载与清理设置" title="下载与清理设置">⚙</button><button id="mobile-logs" class="icon-button" aria-label="运行日志" title="运行日志">≡</button></div><button id="logout" class="text-button">退出登录</button></div></header>
+      <main>
+        <div class="page-heading"><div><span class="eyebrow">CACHE OPERATIONS</span><h1 id="page-title">预热任务</h1><p>分组整理整批内容，下载、域名与磁盘空间统一管理。</p></div><div class="heading-actions"><button id="toggle-queue" class="button">Ⅱ 暂停队列</button><button id="open-domains" class="button">⇄ 批量换域名</button><button id="open-import" class="button primary"><span class="plus">＋</span> 批量导入</button></div></div>
+        <div id="source-error" class="warning-banner" hidden></div>
+        <section class="stats-grid" aria-label="任务概览">
+          <article class="stat-card"><div class="stat-label">全部任务<span class="stat-icon">▦</span></div><div class="stat-value" id="stat-total">0</div><div class="stat-foot"><span class="status-dot"></span><span id="queue-state">队列正在运行</span></div></article>
+          <article class="stat-card"><div class="stat-label">已完成<span class="stat-icon green">✓</span></div><div class="stat-value" id="stat-completed">0</div><div class="stat-foot"><span id="completed-ratio">0%</span><span>已完成的任务不再重复下载</span></div></article>
+          <article class="stat-card"><div class="stat-label">当前下载速度<span class="stat-icon blue">↓</span></div><div class="stat-value compact" id="stat-speed">0 <small>B/s</small></div><div class="stat-foot" id="speed-limit">总限速 5 MiB/s · 4 个并发</div></article>
+          <article class="stat-card"><div class="stat-label">磁盘可用空间<span class="stat-icon amber">▱</span></div><div class="stat-value compact" id="stat-disk">—</div><div class="disk-foot"><progress id="disk-progress" value="0" max="100"></progress><span id="disk-used">正在获取</span></div></article>
+        </section>
+        <section class="task-panel">
+          <div class="panel-heading"><div><h2><span id="group-title">全部任务</span> <span id="task-count" class="count-badge">0</span></h2><p id="queue-description">跨页选择和整组操作，成功任务持续保留下载记录。</p></div><div class="panel-heading-actions"><button id="manage-group" class="button subtle" hidden>管理分组</button><button id="export-urls" class="button subtle">↓ 导出 URL</button></div></div>
+          <div class="group-filter-row"><label for="group-filter">任务分组</label><select id="group-filter" aria-label="任务分组"></select><button id="new-group-inline" class="text-button">＋ 新建分组</button><span id="group-scope">查看全部任务</span></div>
+          <div class="filter-row"><div class="tabs" id="status-tabs"><button class="tab active" data-status="all">全部 <span data-count="total">0</span></button><button class="tab" data-status="pending">待处理 <span data-count="pending">0</span></button><button class="tab" data-status="downloading">下载中 <span data-count="downloading">0</span></button><button class="tab" data-status="completed">已完成 <span data-count="completed">0</span></button><button class="tab" data-status="failed">失败 <span data-count="failed">0</span></button><button class="tab" data-status="deferred">稍后重试 <span data-count="deferred">0</span></button></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="搜索任务 URL" aria-label="搜索任务 URL"></label></div>
+          <div id="selection-bar" class="selection-bar" hidden><div class="selection-description"><strong>已选择 <span id="selected-count">0</span> 项</strong><button id="select-filtered" class="text-button">选择全部筛选结果</button></div><div><button id="batch-move" class="button small">移入分组</button><button id="batch-domains" class="button small">⇄ 换域名</button><button id="batch-redownload" class="button small">↻ 重新下载</button><button id="batch-remove" class="button small danger-text">移除任务</button><button id="clear-selection" class="text-button">取消</button></div></div>
+          <div class="table-scroll" id="table-scroll"><table><thead><tr><th class="checkbox-cell"><input id="select-page" type="checkbox" aria-label="选择本页全部任务"></th><th>任务 / URL</th><th>所属分组</th><th>状态</th><th>下载进度</th><th>已下载</th><th>更新于</th><th class="action-column">操作</th></tr></thead><tbody id="task-rows"></tbody></table></div>
+          <div id="empty-state" class="empty-state"><div class="empty-icon">↓</div><h3>从第一批内容开始</h3><p>拖入 URL 文本文件，或粘贴 M3U8 链接。<br>程序会自动识别分片、去重并清理已完成文件。</p><button id="empty-import" class="button primary">＋ 导入第一批任务</button></div>
+          <footer class="table-footer"><div class="page-size-control"><span id="page-summary">共 0 项任务</span><select id="page-size" aria-label="每页条数"><option value="20">20 条 / 页</option><option value="50" selected>50 条 / 页</option><option value="100">100 条 / 页</option><option value="200">200 条 / 页</option></select></div><div class="pagination"><button id="first-page" class="pager-button" aria-label="首页">«</button><button id="previous-page" class="pager-button" aria-label="上一页">‹</button><span id="page-label">1 / 1</span><button id="next-page" class="pager-button" aria-label="下一页">›</button><button id="last-page" class="pager-button" aria-label="末页">»</button><form id="page-jump"><span>前往</span><input id="jump-number" type="number" min="1" value="1" aria-label="跳转页码"><button type="submit" class="text-button">页 ↵</button></form></div></footer>
+        </section>
+        <div class="page-foot"><span>● 已完成任务自动跳过 · 仅在你要求时重新下载</span><span id="last-sync">实时更新</span></div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="import-dialog">
+    <form id="import-form">
+      <div class="dialog-heading"><div><span class="eyebrow">IMPORT TASKS</span><h2>批量导入 URL</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div>
+      <p class="muted">每行一个完整 M3U8 地址，重复地址会自动跳过。</p>
+      <div class="form-grid import-group-grid"><label>导入到分组<select id="import-group" aria-label="导入到分组"></select></label><label id="import-new-group-field">新分组名称<input id="import-group-name" type="text" maxlength="64" placeholder="例如：12 月影视资源"></label></div>
+      <label id="drop-zone" class="drop-zone"><span class="upload-icon">↑</span><strong>拖入 TXT 文件，或点击选择</strong><span>UTF-8 文本 · 每行一个 URL · 最大 1 MiB</span><input id="url-file" type="file" accept=".txt,text/plain" hidden></label>
+      <div class="or-divider"><span>也可以直接粘贴</span></div>
+      <label class="sr-only" for="import-text">URL 清单</label><textarea id="import-text" rows="7" maxlength="1048576" spellcheck="false" placeholder="https://cdn.example.com/video-001/master.m3u8&#10;https://cdn.example.com/video-002/index.m3u8"></textarea>
+      <div class="import-footnote"><span id="import-line-count">等待导入 URL</span><span>空行和 # 注释会被忽略</span></div>
+      <div class="import-domain-option"><label class="check-label"><input id="import-change-domain" type="checkbox"><span><strong>导入时更换域名</strong><small>先转换 URL，再进入下载队列</small></span></label><div id="import-domain-fields" hidden><div class="form-grid"><label>旧域名<input id="import-domain-from" type="text" placeholder="原域名或 IP:端口" spellcheck="false"></label><label>新域名<input id="import-domain-to" type="text" placeholder="https://新的 CDN 域名" spellcheck="false"></label></div><label class="check-label"><input id="import-domain-segments" type="checkbox" checked><span>同时替换清单内相同域名的分片、子清单和密钥地址</span></label></div></div>
+      <div class="dialog-footer"><button type="button" class="button close-dialog">取消</button><button type="submit" class="button primary">导入任务 →</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="domains-dialog">
+    <form id="domains-form">
+      <div class="dialog-heading"><div><span class="eyebrow">REPLACE DOMAIN</span><h2>批量更换域名</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div>
+      <p class="muted">为选中的 <strong id="domain-selection-count">0</strong> 项任务更换域名，保留原路径与查询参数。</p>
+      <label>旧域名<input id="domain-from" type="text" placeholder="old-cdn.example.com" required spellcheck="false"></label>
+      <div class="domain-arrow">↓</div>
+      <label>新域名<input id="domain-to" type="text" placeholder="https://new-cdn.example.com" required spellcheck="false"></label>
+      <label class="check-label"><input id="domain-segments" type="checkbox" checked><span>同时替换清单内相同域名的分片、子清单与密钥地址</span></label>
+      <div class="info-box">仅影响选中的任务。原地址的下载记录仍会保留；请确认新域名支持原 URL 的签名参数。</div>
+      <div class="dialog-footer"><button type="button" class="button close-dialog">取消</button><button type="submit" class="button primary">更换域名并入队</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog">
+    <form id="settings-form">
+      <div class="dialog-heading"><div><span class="eyebrow">PREFERENCES</span><h2>下载与清理设置</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div>
+      <p class="muted">保存后立即生效，已完成分片保持原有进度。</p>
+      <h3 class="form-section-title">网络与下载</h3>
+      <div class="form-grid"><label>总下载限速 <span class="unit">MiB/s</span><input id="setting-speed" type="number" min="0" max="1000000" step="any" required><small>所有请求共享，0 表示不限速</small></label><label>并发下载数<input id="setting-concurrency" type="number" min="1" max="64" step="1" required><small>建议 2–8，按服务器带宽调整</small></label></div>
+      <label class="check-label setting-check"><input id="setting-delete" type="checkbox"><span><strong>下载完成后立即清理文件</strong><small>保留去重记录，重启也不会重复下载</small></span></label>
+      <h3 class="form-section-title">磁盘保护</h3>
+      <div class="form-grid"><label>至少保留空间 <span class="unit">GiB</span><input id="setting-min-free" type="number" min="0" step="0.1" required></label><label>本地缓存上限 <span class="unit">GiB</span><input id="setting-max-cache" type="number" min="0.1" step="0.1" required></label><label>开始清理水位 <span class="unit">%</span><input id="setting-high" type="number" min="1" max="99" required></label><label>清理目标水位 <span class="unit">%</span><input id="setting-low" type="number" min="0" max="98" required></label></div>
+      <div class="dialog-footer"><button type="button" class="button close-dialog">取消</button><button type="submit" class="button primary">保存设置</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="group-dialog" class="compact-dialog"><form id="group-form"><div class="dialog-heading"><div><span class="eyebrow">TASK GROUP</span><h2 id="group-dialog-title">新建分组</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div><label>分组名称<input id="group-name" type="text" maxlength="64" required placeholder="例如：影视资源 · 第一批"></label><p id="group-detail" class="muted group-detail"></p><div class="dialog-footer split"><button id="delete-group" type="button" class="text-button danger-text" hidden>删除分组</button><div><button type="button" class="button close-dialog">取消</button><button type="submit" class="button primary">保存分组</button></div></div></form></dialog>
+  <dialog id="move-dialog" class="compact-dialog"><form id="move-form"><div class="dialog-heading"><h2>移动到分组</h2><button type="button" class="close-dialog" aria-label="关闭">×</button></div><p class="muted">将选中的 <strong id="move-count">0</strong> 项任务统一整理到分组，不影响下载进度。</p><label>目标分组<select id="move-group" aria-label="目标分组"></select></label><label id="move-new-group-field" hidden>新分组名称<input id="move-group-name" type="text" maxlength="64" placeholder="请输入新分组名称"></label><div class="dialog-footer"><button type="button" class="button close-dialog">取消</button><button type="submit" class="button primary">确认移动</button></div></form></dialog>
+  <dialog id="confirm-dialog" class="compact-dialog"><form id="confirm-form"><div class="dialog-heading"><h2 id="confirm-title">确认操作</h2><button type="button" class="close-dialog" aria-label="关闭">×</button></div><p id="confirm-description" class="muted"></p><label id="delete-group-options" class="check-label" hidden><input id="delete-group-tasks" type="checkbox"><span>同时移除组内任务（下载历史仍保留）</span></label><div class="dialog-footer"><button type="button" class="button close-dialog">取消</button><button id="confirm-action" type="submit" class="button primary">确认</button></div></form></dialog>
+  <dialog id="logs-dialog" class="wide-dialog"><div class="dialog-heading"><div><span class="eyebrow">ACTIVITY</span><h2>运行日志</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div><p class="muted">最近的运行信息，URL 查询参数已隐藏。</p><pre id="logs-content"></pre></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

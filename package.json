@@ -1,0 +1,12 @@
+{
+  "name": "stream-cache-warmer",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.15.0" },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node src/cli.mjs --check"
+  }
+}

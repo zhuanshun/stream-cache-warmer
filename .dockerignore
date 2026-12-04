@@ -1,0 +1,14 @@
+downloads
+.preview
+node_modules
+.git
+config.json
+urls.txt
+selected.txt
+.env
+.env.*
+.github
+install.sh
+*.log
+docs
+test
