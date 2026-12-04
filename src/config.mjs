@@ -10,7 +10,7 @@ export const DEFAULT_DISK = Object.freeze({
 
 const DEFAULTS = {
   urls: [], urlFile: './urls.txt', downloadDir: './downloads', deleteAfterDownload: true,
-  intervalSeconds: 30, concurrency: 4, maxBytesPerSecond: 5 * 1024 ** 2,
+  intervalSeconds: 30, taskConcurrency: 4, concurrency: 4, maxBytesPerSecond: 5 * 1024 ** 2,
   requestTimeoutSeconds: 30, maxDownloadSeconds: 3600, retries: 3, retryBaseSeconds: 2,
   maxFileBytes: 1024 ** 3, maxPlaylistBytes: 2 * 1024 ** 2,
   maxResourcesPerRound: 100000, maxPlaylistDepth: 8,
@@ -48,6 +48,7 @@ export async function loadConfig(filename) {
   const config = { ...DEFAULTS, ...input, disk: { ...DEFAULT_DISK, ...input.disk } };
   number(config.intervalSeconds, 'intervalSeconds', 1, 86400);
   number(config.concurrency, 'concurrency', 1, 64, true);
+  number(config.taskConcurrency, 'taskConcurrency', 1, 64, true);
   number(config.maxBytesPerSecond, 'maxBytesPerSecond', 0, Number.MAX_SAFE_INTEGER, true);
   number(config.requestTimeoutSeconds, 'requestTimeoutSeconds', 0.05, 3600);
   number(config.maxDownloadSeconds, 'maxDownloadSeconds', 1, 86400);

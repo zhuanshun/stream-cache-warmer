@@ -7,15 +7,16 @@ import { SpeedWindow } from './metrics.mjs';
 
 export function publicSettings(config) {
   const { minFreeBytes, maxCacheBytes, highWaterPercent, lowWaterPercent } = config.disk;
-  return { maxBytesPerSecond: config.maxBytesPerSecond, concurrency: config.concurrency, deleteAfterDownload: config.deleteAfterDownload, disk: { minFreeBytes, maxCacheBytes, highWaterPercent, lowWaterPercent } };
+  return { maxBytesPerSecond: config.maxBytesPerSecond, taskConcurrency: config.taskConcurrency, concurrency: config.concurrency, deleteAfterDownload: config.deleteAfterDownload, disk: { minFreeBytes, maxCacheBytes, highWaterPercent, lowWaterPercent } };
 }
 
 function settings(config, patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('设置格式无效');
-  for (const key of Object.keys(patch)) if (!['maxBytesPerSecond', 'concurrency', 'deleteAfterDownload', 'disk'].includes(key)) throw new Error(`不支持的设置：${key}`);
+  for (const key of Object.keys(patch)) if (!['maxBytesPerSecond', 'taskConcurrency', 'concurrency', 'deleteAfterDownload', 'disk'].includes(key)) throw new Error(`不支持的设置：${key}`);
   const result = { ...publicSettings(config), ...patch, disk: { ...config.disk, ...patch.disk } };
   if (!Number.isSafeInteger(result.maxBytesPerSecond) || result.maxBytesPerSecond < 0) throw new Error('总限速必须是非负整数 bytes/s');
   if (!Number.isInteger(result.concurrency) || result.concurrency < 1 || result.concurrency > 64) throw new Error('并发数必须为 1 到 64');
+  if (!Number.isInteger(result.taskConcurrency) || result.taskConcurrency < 1 || result.taskConcurrency > 64) throw new Error('同时预热任务数必须为 1 到 64');
   if (typeof result.deleteAfterDownload !== 'boolean') throw new Error('清理选项必须为布尔值');
   if (patch.disk) {
     if (typeof patch.disk !== 'object' || Array.isArray(patch.disk)) throw new Error('磁盘设置格式无效');
@@ -32,6 +33,7 @@ export class Coordinator {
     this.base = config; this.store = store; this.log = log;
     this.operations = Promise.resolve(); this.saves = Promise.resolve(); this.active = null; this.suspended = false; this.closed = false;
     this.rows = new Map(); this.logs = []; this.speedWindow = new SpeedWindow(); this.sourceError = '';
+    this.activeJobs = new Set(); this.activeRequests = 0;
   }
 
   async initialize() {
@@ -101,7 +103,12 @@ export class Coordinator {
         targets, includePending: false, allowEmpty: true, taskRules: this.state.taskRules, forceGenerations: { ...this.state.redownloads }, signal: controller.signal,
         log: (level, event, fields) => this.writeLog(level, event, fields),
         onProgress: event => {
-          if (event.type === 'job') { this.currentUrl = event.url; this.rows.set(event.url, { ...event }); }
+          if (event.type === 'job') {
+            if (['discovering', 'downloading'].includes(event.phase)) this.activeJobs.add(event.url);
+            else this.activeJobs.delete(event.url);
+            this.rows.set(event.url, { ...event });
+          }
+          else if (event.type === 'requests') this.activeRequests = event.active;
           else if (event.type === 'bytes') {
             this.state.metrics.bytes += event.bytes;
             this.speedWindow.add(this.state.metrics.bytes);
@@ -116,7 +123,7 @@ export class Coordinator {
     })().catch(error => {
       if (!controller.signal.aborted) this.writeLog('error', 'round_failed', { message: errorText(error) });
     }).finally(async () => {
-      this.currentUrl = null;
+      this.activeJobs.clear(); this.activeRequests = 0;
       try { await this.save(); } catch (error) { this.writeLog('warn', 'state_save_failed', { message: errorText(error) }); }
       this.active = null;
     });
@@ -343,7 +350,7 @@ export class Coordinator {
       const generation = this.state.redownloads[url];
       const completed = generation ? this.store.hasGenerationJob(url, generation) : this.store.hasJob(url) || (this.store.hasOrdinaryJob(url) && !this.store.hasPendingForce(url));
       let status = completed ? 'completed' : row.phase ?? 'pending';
-      if (['discovering', 'downloading'].includes(status)) status = this.active && this.currentUrl === url && !this.state.paused ? 'downloading' : 'pending';
+      if (['discovering', 'downloading'].includes(status)) status = this.active && this.activeJobs.has(url) && !this.state.paused ? 'downloading' : 'pending';
       let label;
       try { const parts = new URL(url).pathname.split('/').filter(Boolean); label = decodeURIComponent(parts.slice(-2).join('/')) || new URL(url).hostname; } catch { label = url; }
       const group = groupIndex.get(this.state.taskGroups[url]);
@@ -359,7 +366,7 @@ export class Coordinator {
     const speed = this.active ? this.speedWindow.rate(this.state.metrics.bytes) : 0;
     const disk = await this.store.diskInfo();
     const counts = new Map(); for (const task of allTasks) counts.set(task.groupId, (counts.get(task.groupId) ?? 0) + 1);
-    return { running: !this.state.paused, active: Boolean(this.active && this.currentUrl), stats, totalTasks: allTasks.length, ungrouped: counts.get(null) ?? 0, groups: this.state.groups.map(group => ({ ...group, count: counts.get(group.id) ?? 0 })), metrics: { ...this.state.metrics, speed }, disk: { ...disk, cachedBytes: this.store.cacheBytes + [...this.store.active.values()].reduce((sum, handle) => sum + handle.size, 0) }, settings: publicSettings(this.effective), sourceError: this.sourceError, logs: this.logs.slice(-50) };
+    return { running: !this.state.paused, active: Boolean(this.active && this.activeJobs.size), activity: { tasks: this.activeJobs.size, requests: this.activeRequests }, stats, totalTasks: allTasks.length, ungrouped: counts.get(null) ?? 0, groups: this.state.groups.map(group => ({ ...group, count: counts.get(group.id) ?? 0 })), metrics: { ...this.state.metrics, speed }, disk: { ...disk, cachedBytes: this.store.cacheBytes + [...this.store.active.values()].reduce((sum, handle) => sum + handle.size, 0) }, settings: publicSettings(this.effective), sourceError: this.sourceError, logs: this.logs.slice(-50) };
   }
 
   async close() {

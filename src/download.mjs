@@ -35,12 +35,18 @@ function retryAfter(headers) {
 }
 
 export class Downloader {
-  constructor(config, store, { signal, log = () => {}, origins = [], onBytes = () => {} } = {}) {
+  constructor(config, store, { signal, log = () => {}, origins = [], onBytes = () => {}, onActivity = () => {} } = {}) {
     this.config = config;
     this.store = store;
     this.signal = signal;
     this.log = log;
     this.onBytes = onBytes;
+    this.onActivity = onActivity;
+    this.inFlight = 0;
+    this.waiters = new Map();
+    this.waitingOwners = [];
+    this.taskOwners = new Set();
+    this.ownerSlots = new Map();
     this.origins = new Set([...config.urls.map(url => new URL(url).origin), ...origins]);
     this.limiter = new RateLimiter(config.maxBytesPerSecond);
   }
@@ -67,7 +73,45 @@ export class Downloader {
     try { return await action(); } finally { clearTimeout(timer); }
   }
 
-  async get(url, { playlist = false, generation = '' } = {}) {
+  startTask(owner) { this.taskOwners.add(owner); this.pumpSlots(); }
+  finishTask(owner) { this.taskOwners.delete(owner); this.pumpSlots(); }
+
+  pumpSlots() {
+    const owners = [...new Set([...this.taskOwners, ...this.ownerSlots.keys(), ...this.waitingOwners])];
+    const limit = this.config.concurrency;
+    const quotas = new Map(owners.map((owner, index) => [owner, Math.max(1, Math.floor(limit / owners.length) + Number(index < limit % owners.length))]));
+    while (this.inFlight < limit && this.waitingOwners.length) {
+      const index = this.waitingOwners.findIndex(owner => (this.ownerSlots.get(owner) ?? 0) < quotas.get(owner));
+      if (index < 0) break;
+      const [owner] = this.waitingOwners.splice(index, 1);
+      const queue = this.waiters.get(owner), resume = queue.shift();
+      if (queue.length) this.waitingOwners.push(owner); else this.waiters.delete(owner);
+      this.inFlight++;
+      this.ownerSlots.set(owner, (this.ownerSlots.get(owner) ?? 0) + 1);
+      resume();
+    }
+  }
+
+  async withSlot(owner, action) {
+    await new Promise(resolve => {
+      if (!this.waiters.has(owner)) { this.waiters.set(owner, []); this.waitingOwners.push(owner); }
+      this.waiters.get(owner).push(resolve);
+      this.pumpSlots();
+    });
+    try {
+      this.onActivity(this.inFlight);
+      throwIfAborted(this.signal);
+      return await action();
+    } finally {
+      this.inFlight--;
+      const count = this.ownerSlots.get(owner) - 1;
+      if (count) this.ownerSlots.set(owner, count); else this.ownerSlots.delete(owner);
+      this.pumpSlots();
+      this.onActivity(this.inFlight);
+    }
+  }
+
+  async get(url, { playlist = false, generation = '', owner = url } = {}) {
     let failures = 0;
     while (true) {
       throwIfAborted(this.signal);
@@ -78,7 +122,7 @@ export class Downloader {
         error.deferred = true;
         throw error;
       }
-      try { return await this.attempt(url, { playlist, generation }); }
+      try { return await this.withSlot(owner, () => this.attempt(url, { playlist, generation })); }
       catch (error) {
         throwIfAborted(this.signal);
         if (error instanceof DiskPressureError || error.code === 'ENOSPC' || error.code === 'EDQUOT') {

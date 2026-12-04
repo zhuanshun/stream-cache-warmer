@@ -58,7 +58,7 @@ export async function main(args = process.argv.slice(2)) {
       const { validateManagerOptions } = await import('./manager.mjs');
       validateManagerOptions();
     }
-    log('info', 'config_valid', { totalJobs: targets.length, downloadDir: config.downloadDir, maxBytesPerSecond: config.maxBytesPerSecond, concurrency: config.concurrency, deleteAfterDownload: config.deleteAfterDownload });
+    log('info', 'config_valid', { totalJobs: targets.length, downloadDir: config.downloadDir, maxBytesPerSecond: config.maxBytesPerSecond, taskConcurrency: config.taskConcurrency, concurrency: config.concurrency, deleteAfterDownload: config.deleteAfterDownload });
     return 0;
   }
   const controller = new AbortController();
@@ -88,7 +88,7 @@ export async function main(args = process.argv.slice(2)) {
       store.cleanup().catch(error => log('warn', 'cleanup_waiting', { message: errorText(error) }));
     }, config.disk.checkIntervalSeconds * 1000);
     maintenance.unref();
-    log('info', 'started', { downloadDir: config.downloadDir, mode: opts.redownload ? 'redownload-once' : opts.once ? 'once' : 'watch', maxBytesPerSecond: config.maxBytesPerSecond, concurrency: config.concurrency });
+    log('info', 'started', { downloadDir: config.downloadDir, mode: opts.redownload ? 'redownload-once' : opts.once ? 'once' : 'watch', maxBytesPerSecond: config.maxBytesPerSecond, taskConcurrency: config.taskConcurrency, concurrency: config.concurrency });
     while (!controller.signal.aborted) {
       let code = 0;
       try {

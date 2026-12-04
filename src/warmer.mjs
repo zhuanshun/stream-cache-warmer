@@ -23,15 +23,27 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
     failedJobs: 0, deferredJobs: 0, downloadedFiles: 0, skippedFiles: 0, bytes: 0,
     cache: { hit: 0, miss: 0, unknown: 0 }, warnings: 0, errors: [],
   };
-  const downloader = new Downloader(config, store, { signal, log, origins: targets.map(url => new URL(url).origin), onBytes: bytes => onProgress({ type: 'bytes', bytes }) });
+  const downloader = new Downloader(config, store, {
+    signal, log, origins: targets.map(url => new URL(url).origin),
+    onBytes: bytes => onProgress({ type: 'bytes', bytes }),
+    onActivity: active => onProgress({ type: 'requests', active }),
+  });
   const playlistCache = new Map();
   const transfers = new Map();
-  const budget = new Set();
-  const register = url => {
+  const budget = new Map();
+  const register = (url, owned) => {
+    if (owned.has(url)) return;
     if (!budget.has(url) && budget.size >= config.maxResourcesPerRound) throw new Error('本轮资源数超过 maxResourcesPerRound 上限');
-    budget.add(url);
+    budget.set(url, (budget.get(url) ?? 0) + 1);
+    owned.add(url);
   };
-  const releaseBudget = previous => { for (const url of budget) if (!previous.has(url)) budget.delete(url); };
+  const releaseBudget = owned => {
+    for (const url of owned) {
+      const count = budget.get(url) - 1;
+      if (count) budget.set(url, count); else budget.delete(url);
+    }
+    owned.clear();
+  };
   const record = result => {
     report.downloadedFiles++;
     report.bytes += result.bytes;
@@ -44,7 +56,7 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
     if (report.errors.length < 20) report.errors.push(info);
     log('error', 'download_failed', info);
   };
-  async function discover(root, generation = '') {
+  async function discover(root, generation = '', owned) {
     const combined = [...(taskRules[root] ?? []), ...(config.domainRules ?? [])];
     const rules = normalizeRules(combined.filter((item, index) => combined.findIndex(other => other.from === item.from) === index));
     const resources = new Map();
@@ -56,17 +68,17 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
       if (depth > config.maxPlaylistDepth) throw new Error('清单嵌套超过 maxPlaylistDepth 上限');
       if (visited.has(url)) return;
       visited.add(url);
-      register(url);
-      const cacheKey = `${url}\0${JSON.stringify(rules)}`;
+      register(url, owned);
+      const cacheKey = url;
       if (!playlistCache.has(cacheKey)) {
-        playlistCache.set(cacheKey, downloader.get(url, { playlist: true }).then(result => {
+        playlistCache.set(cacheKey, downloader.get(url, { playlist: true, owner: root }).then(result => {
           record(result);
           return parsePlaylist(result.buffer.toString('utf8'), result.url);
         }));
       }
       const parsed = await playlistCache.get(cacheKey);
       warnings.push(...parsed.warnings);
-      for (const resource of parsed.resources) { const changed = { ...resource, url: rewriteUrl(resource.url, rules) }; register(changed.url); resources.set(changed.url, changed); }
+      for (const resource of parsed.resources) { const changed = { ...resource, url: rewriteUrl(resource.url, rules) }; register(changed.url, owned); resources.set(changed.url, changed); }
       for (const child of parsed.playlists) await visit(child, depth + 1);
     }
     await visit(root, 0);
@@ -75,23 +87,24 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
   }
 
   log('info', 'round_started', { totalJobs: targets.length, redownload: force });
-  for (const target of targets) {
+  await pool(targets, config.taskConcurrency, async target => {
     throwIfAborted(signal);
     const requestedGeneration = forceGenerations[target];
     const complete = requestedGeneration
       ? store.hasGenerationJob(target, requestedGeneration)
       : store.hasJob(target) || (store.hasOrdinaryJob(target) && !store.hasPendingForce(target));
-    if (!force && complete) { report.skippedJobs++; continue; }
+    if (!force && complete) { report.skippedJobs++; return; }
     const progress = { type: 'job', url: target, phase: 'discovering', completed: 0, total: 0, bytes: 0, updatedAt: new Date().toISOString() };
     const emit = patch => { Object.assign(progress, patch, { updatedAt: new Date().toISOString() }); onProgress({ ...progress }); };
-    emit({});
-    const previousBudget = new Set(budget);
+    const ownedBudget = new Set();
+    downloader.startTask(target);
     try {
+      emit({});
       let manifest = await store.loadJob(target);
       if (requestedGeneration && manifest?.generation !== requestedGeneration) manifest = { url: target, generation: requestedGeneration, resources: null };
-      if (!manifest || manifest.resources === null) { manifest = await discover(target, manifest?.generation ?? ''); await store.saveJob(target, manifest); }
+      if (!manifest || manifest.resources === null) { manifest = await discover(target, manifest?.generation ?? '', ownedBudget); await store.saveJob(target, manifest); }
       if (manifest.resources.length > config.maxResourcesPerRound || (manifest.generation !== undefined && typeof manifest.generation !== 'string')) throw new Error('任务进度文件资源数或格式无效');
-      for (const resource of manifest.resources) { resource.url = httpUrl(resource.url); register(resource.url); }
+      for (const resource of manifest.resources) { resource.url = httpUrl(resource.url); register(resource.url, ownedBudget); }
       for (const warning of manifest.warnings ?? []) { report.warnings++; log('warn', 'playlist_warning', { url: safeUrl(target), message: String(warning) }); }
       emit({ phase: 'downloading', total: manifest.resources.length });
       let failed = false;
@@ -105,7 +118,7 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
           let result;
           if (transfers.has(id)) { report.skippedFiles++; result = await transfers.get(id); }
           else {
-            const promise = downloader.get(resource.url, { generation: epoch }).then(record);
+            const promise = downloader.get(resource.url, { generation: epoch, owner: target }).then(record);
             transfers.set(id, promise);
             result = await promise;
           }
@@ -118,17 +131,17 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
           emit({ error: errorText(error), retryAt: error.retryAt });
         }
       });
-      if (failed) { report.failedJobs++; if (deferred) report.deferredJobs++; releaseBudget(previousBudget); emit({ phase: deferred ? 'deferred' : 'failed' }); }
+      if (failed) { report.failedJobs++; if (deferred) report.deferredJobs++; releaseBudget(ownedBudget); emit({ phase: deferred ? 'deferred' : 'failed' }); }
       else { await store.rememberJob(target, manifest.generation ?? ''); report.completedJobs++; emit({ phase: 'completed' }); log('info', 'job_completed', { url: safeUrl(target), resources: manifest.resources.length }); }
     } catch (error) {
       throwIfAborted(signal);
       report.failedJobs++;
       if (error.deferred) report.deferredJobs++;
-      releaseBudget(previousBudget);
+      releaseBudget(ownedBudget);
       recordError(target, error);
       emit({ phase: error.deferred ? 'deferred' : 'failed', error: errorText(error), retryAt: error.retryAt });
-    }
-  }
+    } finally { downloader.finishTask(target); }
+  });
   report.finishedAt = new Date().toISOString();
   report.durationSeconds = (Date.parse(report.finishedAt) - Date.parse(report.startedAt)) / 1000;
   log('info', 'round_finished', report);
