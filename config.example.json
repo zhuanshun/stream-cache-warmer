@@ -5,6 +5,7 @@
   "deleteAfterDownload": true,
   "intervalSeconds": 30,
   "concurrency": 4,
+  "taskConcurrency": 4,
   "maxBytesPerSecond": 5242880,
   "requestTimeoutSeconds": 30,
   "maxDownloadSeconds": 3600,

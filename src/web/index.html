@@ -42,7 +42,7 @@
       <div class="sidebar-bottom">
         <div class="safety-box"><span class="status-dot"></span><strong>下载完成，自动收尾</strong><p id="cleanup-description">成功文件自动清理<br>下载记录持续保留</p></div>
         <a class="docs-link" href="https://github.com/zhuanshun/stream-cache-warmer#readme" target="_blank" rel="noopener noreferrer">使用文档 <span>↗</span></a>
-        <div class="sidebar-version">Stream Cache Warmer <span>v1.1</span></div>
+        <div class="sidebar-version">Stream Cache Warmer <span>v1.1.1</span></div>
       </div>
     </aside>
     <div class="workspace">
@@ -102,7 +102,8 @@
       <div class="dialog-heading"><div><span class="eyebrow">PREFERENCES</span><h2>下载与清理设置</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div>
       <p class="muted">保存后立即生效，已完成分片保持原有进度。</p>
       <h3 class="form-section-title">网络与下载</h3>
-      <div class="form-grid"><label>总下载限速 <span class="unit">MiB/s</span><input id="setting-speed" type="number" min="0" max="1000000" step="any" required><small>所有请求共享，0 表示不限速</small></label><label>并发下载数<input id="setting-concurrency" type="number" min="1" max="64" step="1" required><small>建议 2–8，按服务器带宽调整</small></label></div>
+      <label>总下载限速 <span class="unit">MiB/s</span><input id="setting-speed" type="number" min="0" max="1000000" step="any" required><small>所有任务与请求共享，0 表示不限速</small></label>
+      <div class="form-grid"><label>同时预热任务数<input id="setting-task-concurrency" type="number" min="1" max="64" step="1" required><small>同时处理几个视频，默认 4</small></label><label>总并发请求数<input id="setting-concurrency" type="number" min="1" max="64" step="1" required><small>所有清单与分片共享上限，建议不低于任务数</small></label></div>
       <label class="check-label setting-check"><input id="setting-delete" type="checkbox"><span><strong>下载完成后立即清理文件</strong><small>保留去重记录，重启也不会重复下载</small></span></label>
       <h3 class="form-section-title">磁盘保护</h3>
       <div class="form-grid"><label>至少保留空间 <span class="unit">GiB</span><input id="setting-min-free" type="number" min="0" step="0.1" required></label><label>本地缓存上限 <span class="unit">GiB</span><input id="setting-max-cache" type="number" min="0.1" step="0.1" required></label><label>开始清理水位 <span class="unit">%</span><input id="setting-high" type="number" min="1" max="99" required></label><label>清理目标水位 <span class="unit">%</span><input id="setting-low" type="number" min="0" max="98" required></label></div>

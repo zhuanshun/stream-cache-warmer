@@ -110,8 +110,8 @@ function renderState() {
   $('manage-group').hidden = ['all', 'ungrouped'].includes(group);
   $('completed-ratio').textContent = (stats.total ? Math.round(stats.completed / stats.total * 100) : 0) + '%';
   metric('stat-speed', state.metrics.speed, true); metric('stat-disk', state.disk.free);
-  $('speed-limit').textContent = (state.settings.maxBytesPerSecond ? '总限速 ' + byteText(state.settings.maxBytesPerSecond, true) : '不限速') + ' · ' + state.settings.concurrency + ' 个并发';
-  $('queue-state').textContent = state.running ? state.active ? '正在处理下载任务' : '等待新增任务' : '全部队列已暂停';
+  $('speed-limit').textContent = (state.settings.maxBytesPerSecond ? '总限速 ' + byteText(state.settings.maxBytesPerSecond, true) : '不限速') + ' · ' + (state.settings.taskConcurrency ?? 4) + ' 任务 / ' + state.settings.concurrency + ' 请求';
+  $('queue-state').textContent = state.running ? state.active ? '正在预热 ' + (state.activity?.tasks ?? 1) + ' 项 · 请求 ' + (state.activity?.requests ?? '—') + '/' + state.settings.concurrency : '等待新增任务' : '全部队列已暂停';
   $('toggle-queue').textContent = state.running ? 'Ⅱ 暂停队列' : '▷ 开始队列';
   $('toggle-queue').title = '控制全部分组的下载队列';
   $('disk-progress').value = state.disk.total ? Math.round((1 - state.disk.free / state.disk.total) * 100) : 0;
@@ -240,6 +240,7 @@ function openSettings() {
   if (!state) return;
   const s = state.settings;
   $('setting-speed').value = s.maxBytesPerSecond / 1048576;
+  $('setting-task-concurrency').value = s.taskConcurrency ?? 4;
   $('setting-concurrency').value = s.concurrency; $('setting-delete').checked = s.deleteAfterDownload;
   $('setting-min-free').value = s.disk.minFreeBytes / 1073741824; $('setting-max-cache').value = s.disk.maxCacheBytes / 1073741824;
   $('setting-high').value = s.disk.highWaterPercent; $('setting-low').value = s.disk.lowWaterPercent; $('settings-dialog').showModal();
@@ -375,7 +376,7 @@ on('move-form', 'submit', event => {
 on('settings-form', 'submit', event => {
   event.preventDefault();
   submit(event.target, async () => {
-    await api('/api/settings', { maxBytesPerSecond: Math.round(Number($('setting-speed').value) * 1048576), concurrency: Number($('setting-concurrency').value), deleteAfterDownload: $('setting-delete').checked,
+    await api('/api/settings', { maxBytesPerSecond: Math.round(Number($('setting-speed').value) * 1048576), taskConcurrency: Number($('setting-task-concurrency').value), concurrency: Number($('setting-concurrency').value), deleteAfterDownload: $('setting-delete').checked,
       disk: { minFreeBytes: Math.round(Number($('setting-min-free').value) * 1073741824), maxCacheBytes: Math.round(Number($('setting-max-cache').value) * 1073741824), highWaterPercent: Number($('setting-high').value), lowWaterPercent: Number($('setting-low').value) } });
     $('settings-dialog').close(); toast('设置已保存并生效'); await refreshNew();
   });
