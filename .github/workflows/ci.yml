@@ -47,7 +47,7 @@ jobs:
             const response = await fetch(base + "/api/state", { headers: { Cookie: cookie } });
             const state = await response.json();
             if (!response.ok || state.totalTasks !== 0) throw new Error("Empty workspace failed");
-            for (const asset of ["/", "/app.js", "/query-state.js", "/workspace.css"]) {
+            for (const asset of ["/", "/app.js", "/query-state.js", "/import-policy.js", "/workspace.css"]) {
               if (!(await fetch(base + asset)).ok) throw new Error("Missing asset: " + asset);
             }
             console.log("Docker web console: healthy, login and assets verified");

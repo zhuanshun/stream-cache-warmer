@@ -4,6 +4,7 @@ import { normalizeRules, rewriteUrl } from './domains.mjs';
 import { runRound } from './warmer.mjs';
 import { errorText } from './util.mjs';
 import { SpeedWindow } from './metrics.mjs';
+import { inspectImport } from './web/import-policy.js';
 
 export function publicSettings(config) {
   const { minFreeBytes, maxCacheBytes, highWaterPercent, lowWaterPercent } = config.disk;
@@ -144,12 +145,13 @@ export class Coordinator {
 
   async importText(text, options = {}) {
     if (typeof text !== 'string') throw new Error('请提供 URL 文本');
+    const inspection = inspectImport(text);
+    if (inspection.error) throw new Error(inspection.error);
     const domain = options.domain ? normalizeRules([{ from: options.domain.from, to: options.domain.to }])[0] : null;
     const importRules = this.mergeRules(domain ? [domain] : [], this.base.domainRules);
     const parsed = [], invalid = [];
     let invalidCount = 0;
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
-    if (lines.length > 20000) throw new Error('每次最多导入 20000 行');
     for (const [index, line] of lines.entries()) {
       const value = line.trim();
       if (!value || value.startsWith('#')) continue;

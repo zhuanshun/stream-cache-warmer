@@ -1,4 +1,5 @@
 import { Revision, LatestRequest } from './query-state.js';
+import { inspectImport, MAX_IMPORT_BYTES } from './import-policy.js';
 
 const $ = id => document.getElementById(id);
 const names = { pending: '待处理', discovering: '解析中', downloading: '下载中', completed: '已完成', failed: '失败', deferred: '稍后重试' };
@@ -193,10 +194,11 @@ function updateGroupField(prefix) {
   $(prefix + '-group-name').required = creating;
 }
 function countLines() {
-  const lines = $('import-text').value.split(/\r?\n/).filter(line => line.trim() && !line.trim().startsWith('#'));
-  $('import-line-count').textContent = lines.length ? '已识别 ' + lines.length.toLocaleString() + ' 行 URL' : '等待导入 URL';
-  if (!$('import-domain-from').value && lines.length) {
-    try { $('import-domain-from').value = new URL(lines[0].trim()).host; } catch {}
+  const info = inspectImport($('import-text').value);
+  $('import-line-count').textContent = info.error || (info.count ? '已识别 ' + info.count.toLocaleString() + ' 行 URL · ' + byteText(info.bytes) : '等待导入 URL');
+  $('import-line-count').classList.toggle('danger-text', Boolean(info.error));
+  if (!$('import-domain-from').value && info.first) {
+    try { $('import-domain-from').value = new URL(info.first).host; } catch {}
   }
 }
 function openImport() {
@@ -206,7 +208,7 @@ function openImport() {
 }
 async function readFile(file) {
   if (!file) return;
-  if (file.size > 1024 * 1024) throw new Error('文件不能超过 1 MiB，请分批导入');
+  if (file.size > MAX_IMPORT_BYTES) throw new Error('文件不能超过 10 MiB，请分批导入');
   $('import-text').value = await file.text(); $('drop-zone').querySelector('strong').textContent = file.name + ' · 已读取'; countLines();
 }
 function openDomains() {
@@ -300,6 +302,8 @@ on('import-form', 'submit', event => {
   event.preventDefault();
   submit(event.target, async () => {
     if (!$('import-text').value.trim()) throw new Error('请上传文件或粘贴 URL');
+    const inspection = inspectImport($('import-text').value);
+    if (inspection.error) throw new Error(inspection.error);
     const selectedGroup = $('import-group').value;
     const payload = { text: $('import-text').value, groupId: selectedGroup === NEW_GROUP ? null : selectedGroup, ...(selectedGroup === NEW_GROUP ? { newGroupName: $('import-group-name').value.trim() } : {}) };
     if ($('import-change-domain').checked) payload.domain = { from: $('import-domain-from').value.trim(), to: $('import-domain-to').value.trim(), includeSegments: $('import-domain-segments').checked };

@@ -6,15 +6,15 @@ import { Coordinator } from './coordinator.mjs';
 import { errorText } from './util.mjs';
 
 const hash = value => createHash('sha256').update(value).digest();
-const MAX_BODY = 2 * 1024 ** 2;
-const assets = new Map([['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/query-state.js', ['query-state.js', 'text/javascript']], ['/styles.css', ['styles.css', 'text/css']], ['/workspace.css', ['workspace.css', 'text/css']]]);
+const MAX_BODY = 16 * 1024 ** 2;
+const assets = new Map([['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/query-state.js', ['query-state.js', 'text/javascript']], ['/import-policy.js', ['import-policy.js', 'text/javascript']], ['/styles.css', ['styles.css', 'text/css']], ['/workspace.css', ['workspace.css', 'text/css']]]);
 
-async function body(req) {
+async function body(req, limit = MAX_BODY) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw Object.assign(new Error('需要 application/json 请求'), { status: 415 });
   const chunks = []; let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > MAX_BODY) throw Object.assign(new Error('上传内容不能超过 2 MiB'), { status: 413 });
+    if (bytes > limit) throw Object.assign(new Error(limit === MAX_BODY ? '请求内容不能超过 16 MiB' : '请求内容过大'), { status: 413 });
     chunks.push(chunk);
   }
   try { const result = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error(); return result; }
@@ -66,7 +66,7 @@ export async function startManager(config, { store: suppliedStore, password = pr
         const entry = attempts.get(ip) ?? { count: 0, reset: now + 60000 };
         if (entry.reset <= now) { entry.count = 0; entry.reset = now + 60000; }
         if (entry.count >= 8) { send(429, { error: '尝试过于频繁，请一分钟后重试' }); return; }
-        const input = await body(req);
+        const input = await body(req, 4096);
         if (typeof input.password !== 'string' || !timingSafeEqual(hash(input.password), passwordHash)) {
           entry.count++; attempts.set(ip, entry);
           if (attempts.size > 1024) attempts.delete(attempts.keys().next().value);
