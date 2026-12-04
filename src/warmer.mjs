@@ -33,7 +33,7 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
   const budget = new Map();
   const register = (url, owned) => {
     if (owned.has(url)) return;
-    if (!budget.has(url) && budget.size >= config.maxResourcesPerRound) throw new Error('本轮资源数超过 maxResourcesPerRound 上限');
+    if (!budget.has(url) && budget.size >= config.maxResourcesPerRound) throw Object.assign(new Error('本轮资源数超过 maxResourcesPerRound 上限'), { code: 'RESOURCE_BUDGET' });
     budget.set(url, (budget.get(url) ?? 0) + 1);
     owned.add(url);
   };
@@ -87,7 +87,8 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
   }
 
   log('info', 'round_started', { totalJobs: targets.length, redownload: force });
-  await pool(targets, config.taskConcurrency, async target => {
+  const budgetRetries = [];
+  const processTarget = async (target, retryingBudget = false) => {
     throwIfAborted(signal);
     const requestedGeneration = forceGenerations[target];
     const complete = requestedGeneration
@@ -116,7 +117,7 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
         const id = resourceId(resource.url, epoch);
         try {
           let result;
-          if (transfers.has(id)) { report.skippedFiles++; result = await transfers.get(id); }
+          if (transfers.has(id)) { report.skippedFiles++; result = await downloader.shared(target, transfers.get(id)); }
           else {
             const promise = downloader.get(resource.url, { generation: epoch, owner: target }).then(record);
             transfers.set(id, promise);
@@ -135,13 +136,23 @@ export async function runRound(config, store, { signal, log = () => {}, force = 
       else { await store.rememberJob(target, manifest.generation ?? ''); report.completedJobs++; emit({ phase: 'completed' }); log('info', 'job_completed', { url: safeUrl(target), resources: manifest.resources.length }); }
     } catch (error) {
       throwIfAborted(signal);
+      releaseBudget(ownedBudget);
+      if (error.code === 'RESOURCE_BUDGET' && !retryingBudget) {
+        budgetRetries.push(target);
+        emit({ phase: 'pending', error: null, retryAt: null });
+        log('info', 'resource_budget_wait', { url: safeUrl(target) });
+        return;
+      }
       report.failedJobs++;
       if (error.deferred) report.deferredJobs++;
-      releaseBudget(ownedBudget);
       recordError(target, error);
       emit({ phase: error.deferred ? 'deferred' : 'failed', error: errorText(error), retryAt: error.retryAt });
     } finally { downloader.finishTask(target); }
-  });
+  };
+  await pool(targets, config.taskConcurrency, target => processTarget(target));
+  // Failed discoveries release provisional reservations; retry contenders once
+  // after they have drained, while completed resources still count toward the cap.
+  for (const target of budgetRetries) await processTarget(target, true);
   report.finishedAt = new Date().toISOString();
   report.durationSeconds = (Date.parse(report.finishedAt) - Date.parse(report.startedAt)) / 1000;
   log('info', 'round_finished', report);

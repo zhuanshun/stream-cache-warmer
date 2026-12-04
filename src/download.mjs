@@ -47,6 +47,7 @@ export class Downloader {
     this.waitingOwners = [];
     this.taskOwners = new Set();
     this.ownerSlots = new Map();
+    this.sharedWaits = new Map();
     this.origins = new Set([...config.urls.map(url => new URL(url).origin), ...origins]);
     this.limiter = new RateLimiter(config.maxBytesPerSecond);
   }
@@ -76,8 +77,20 @@ export class Downloader {
   startTask(owner) { this.taskOwners.add(owner); this.pumpSlots(); }
   finishTask(owner) { this.taskOwners.delete(owner); this.pumpSlots(); }
 
+  async shared(owner, promise) {
+    this.sharedWaits.set(owner, (this.sharedWaits.get(owner) ?? 0) + 1);
+    this.pumpSlots();
+    try { return await promise; }
+    finally {
+      const count = this.sharedWaits.get(owner) - 1;
+      if (count) this.sharedWaits.set(owner, count); else this.sharedWaits.delete(owner);
+      this.pumpSlots();
+    }
+  }
+
   pumpSlots() {
-    const owners = [...new Set([...this.taskOwners, ...this.ownerSlots.keys(), ...this.waitingOwners])];
+    const reserved = [...this.taskOwners].filter(owner => !this.sharedWaits.has(owner) || this.ownerSlots.has(owner) || this.waiters.has(owner));
+    const owners = [...new Set([...reserved, ...this.ownerSlots.keys(), ...this.waitingOwners])];
     const limit = this.config.concurrency;
     const quotas = new Map(owners.map((owner, index) => [owner, Math.max(1, Math.floor(limit / owners.length) + Number(index < limit % owners.length))]));
     while (this.inFlight < limit && this.waitingOwners.length) {

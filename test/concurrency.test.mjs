@@ -75,6 +75,27 @@ test('concurrent videos sharing the same segment request it only once', async (t
   assert.equal(report.failedJobs, 0);
 });
 
+test('videos sharing every segment can still use all request slots without downloading duplicates', async (t) => {
+  const calls = new Map();
+  let active = 0, maximum = 0;
+  const env = await environment(t, (req, res) => {
+    calls.set(req.url, (calls.get(req.url) ?? 0) + 1);
+    active++; maximum = Math.max(maximum, active);
+    res.once('finish', () => { active--; });
+    setTimeout(() => res.end('shared-media'), 25);
+  }, { urls: [], concurrency: 4, requestTimeoutSeconds: 5 });
+  env.config.taskConcurrency = 4;
+  env.config.urls = ['a', 'b', 'c', 'd'].map(name => `${env.origin}/${name}.m3u8`);
+  for (const url of env.config.urls) {
+    await env.store.saveJob(url, { url, generation: '', warnings: [], resources: Array.from({ length: 16 }, (_, index) => ({ url: `${env.origin}/shared-${index}.ts`, kind: 'segment' })) });
+  }
+  const report = await runRound(env.config, env.store);
+  assert.equal(report.completedJobs, 4);
+  assert.equal(maximum, 4, 'waiting for another task’s transfer must not reserve idle slots');
+  assert.equal(calls.size, 16);
+  assert.ok([...calls.values()].every(count => count === 1));
+});
+
 test('the last remaining video can use every global request slot after another video finishes', async (t) => {
   const pending = new Set();
   let released = false, reached, started = 0;
@@ -116,7 +137,7 @@ test('a failed concurrent task releases only its own budget and retains resource
   const round = runRound(env.config, env.store, { onProgress: event => {
     if (event.type !== 'job') return;
     if (event.url.endsWith('/a.m3u8') && event.phase === 'downloading') { aPlanned = true; shared?.end('shared'); }
-    if (event.url.endsWith('/d.m3u8') && ['failed', 'completed'].includes(event.phase)) terminal();
+    if (event.url.endsWith('/d.m3u8') && ['pending', 'failed', 'completed'].includes(event.phase)) terminal();
   } });
   await Promise.race([dFinished, delay(1000)]);
   released = true; aResponse?.end('complete');
@@ -125,6 +146,30 @@ test('a failed concurrent task releases only its own budget and retains resource
   assert.equal(report.failedJobs, 2);
   assert.equal(calls.has('/c.ts'), true);
   assert.equal(calls.has('/d.ts'), false, 'A and C retain all three resource budget entries after B fails');
+});
+
+test('temporary resource-budget contention from a failing task cannot starve a valid video every round', async (t) => {
+  let blockedFailure, healthyContended = false;
+  const calls = new Map();
+  const env = await environment(t, (req, res) => {
+    calls.set(req.url, (calls.get(req.url) ?? 0) + 1);
+    if (req.url === '/bad.m3u8') {
+      blockedFailure = res;
+      if (healthyContended) { res.writeHead(404); res.end(); }
+    } else res.end(req.url === '/good.m3u8' ? playlist('/a.ts', '/b.ts') : 'media');
+  }, { urls: [], concurrency: 2, maxResourcesPerRound: 3, requestTimeoutSeconds: 5 });
+  env.config.taskConcurrency = 2;
+  env.config.urls = [`${env.origin}/bad.m3u8`, `${env.origin}/good.m3u8`];
+  const report = await runRound(env.config, env.store, { onProgress: event => {
+    if (event.type === 'job' && event.url.endsWith('/good.m3u8') && ['pending', 'failed'].includes(event.phase)) {
+      healthyContended = true;
+      blockedFailure?.writeHead(404); blockedFailure?.end();
+    }
+  } });
+  assert.equal(report.completedJobs, 1, 'the healthy video must complete after the bad task releases its provisional budget');
+  assert.equal(report.failedJobs, 1);
+  assert.equal(calls.get('/good.m3u8'), 1, 'the retry reuses the already fetched playlist');
+  assert.equal(env.store.hasJob(`${env.origin}/good.m3u8`), true);
 });
 
 test('the web workspace shows multiple active videos and pausing drains every active and queued request', async (t) => {
