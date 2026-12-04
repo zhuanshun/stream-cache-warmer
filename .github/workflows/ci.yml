@@ -29,6 +29,12 @@ jobs:
         run: docker run --rm -v "$PWD/test:/app/test:ro" stream-cache-warmer:ci node --test 'test/*.test.mjs'
       - name: Install and verify the web console
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            curl -fsSL --retry 3 https://raw.githubusercontent.com/zhuanshun/stream-cache-warmer/main/install.sh -o "$RUNNER_TEMP/published-installer.sh"
+            cmp install.sh "$RUNNER_TEMP/published-installer.sh"
+            curl -fsSL --retry 3 "https://github.com/zhuanshun/stream-cache-warmer/archive/$GITHUB_SHA.tar.gz" -o "$RUNNER_TEMP/published-source.tar.gz"
+            tar -xOf "$RUNNER_TEMP/published-source.tar.gz" "stream-cache-warmer-$GITHUB_SHA/install.sh" | cmp install.sh -
+          fi
           bash install.sh
           curl --fail --silent http://127.0.0.1:8787/healthz
           docker compose exec -T warmer node --input-type=module -e '
